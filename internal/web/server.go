@@ -45,6 +45,7 @@ var assets embed.FS
 const maskedSecret = "••••••••••••"
 
 type Server struct {
+	proxy         *trustedProxy // optional: Authentik/Caddy signed-in requests (X-Authentik-Username)
 	store         store.Store
 	auth          *auth.Service
 	monitor       *monitor.Service
@@ -167,7 +168,7 @@ type screenshotBackfillStatus struct {
 // database" source option (setupMigrationSource) needs to know it even
 // when the app is presently running on PostgreSQL.
 func New(st store.Store, authService *auth.Service, m *monitor.Service, historical *backfill.Service, stashSync *stash.Service, downloadService *download.Service, covers *covers.Cache, key string, dbEngine string, sqlitePath string, l *slog.Logger, logs *logging.RingHandler, screenshotCaches ...*screenshots.Cache) http.Handler {
-	s := &Server{store: st, auth: authService, monitor: m, historical: historical, stash: stashSync, downloads: downloadService, discoveryAI: aidiscovery.New(l), jellyfin: jellyfinintegration.New(st, stashSync, screenshotCaches...), silo: siloIntegration.New(st, stashSync, screenshotCaches...), covers: covers, key: key, dbEngine: dbEngine, sqlitePath: sqlitePath, log: l, logs: logs, mux: http.NewServeMux(), clients: map[*websocket.Conn]bool{}, releaseCountCache: map[string]cachedReleaseCount{}, filterOptionCache: map[string]cachedFilterOptions{}}
+	s := &Server{proxy: trustedProxyFromEnv(), store: st, auth: authService, monitor: m, historical: historical, stash: stashSync, downloads: downloadService, discoveryAI: aidiscovery.New(l), jellyfin: jellyfinintegration.New(st, stashSync, screenshotCaches...), silo: siloIntegration.New(st, stashSync, screenshotCaches...), covers: covers, key: key, dbEngine: dbEngine, sqlitePath: sqlitePath, log: l, logs: logs, mux: http.NewServeMux(), clients: map[*websocket.Conn]bool{}, releaseCountCache: map[string]cachedReleaseCount{}, filterOptionCache: map[string]cachedFilterOptions{}}
 	if len(screenshotCaches) > 0 {
 		s.screenshots = screenshotCaches[0]
 	}
@@ -240,6 +241,10 @@ func (s *Server) routes() {
 		http.FileServer(http.FS(static)).ServeHTTP(w, r)
 	})))
 	s.mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if s.proxy.user(r) != "" {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
 		if cookie, e := r.Cookie("javbeacon_session"); e == nil && s.auth.Valid(r.Context(), cookie.Value) {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
@@ -1802,7 +1807,7 @@ func (s *Server) security(next http.Handler) http.Handler {
 			}
 			key := s.apiKey()
 			apiKeyValid := key != "" && (r.Header.Get("Authorization") == "Bearer "+key || r.URL.Query().Get("api_key") == key)
-			if !apiKeyValid && !s.auth.Valid(r.Context(), token) {
+			if !apiKeyValid && s.proxy.user(r) == "" && !s.auth.Valid(r.Context(), token) {
 				if strings.HasPrefix(r.URL.Path, "/api/") {
 					s.problem(w, http.StatusUnauthorized, "authentication required")
 				} else {
