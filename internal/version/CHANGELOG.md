@@ -5,6 +5,12 @@ All notable user-facing changes to JAVBeacon are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and JAVBeacon uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.310] - 2026-12-06
+
+### Fixed
+
+- Silo covers for scenes whose Stash cover is an AVIF image no longer show a blank card. The poster renderer rejected AVIF as "invalid or oversized poster source"; such covers are now converted with the bundled ffmpeg before cropping, and already-readable images are untouched.
+
 ## [1.0.309] - 2026-11-15
 
 ### Performance

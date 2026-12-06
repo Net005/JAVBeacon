@@ -37,6 +37,11 @@ func (s *Server) serveSiloContextPoster(w http.ResponseWriter, r *http.Request, 
 		s.problem(w, http.StatusBadGateway, "invalid cover image")
 		return
 	}
+	raw, err = covers.NormalizeSceneSource(r.Context(), raw)
+	if err != nil {
+		s.problem(w, http.StatusBadGateway, err.Error())
+		return
+	}
 	result, err := covers.RenderSceneCrop(r.Context(), raw)
 	if errors.Is(err, covers.ErrInsufficientContext) {
 		result = raw

@@ -23,6 +23,10 @@ func RenderSceneCrop(ctx context.Context, raw []byte) ([]byte, error) {
 	if len(raw) > 16<<20 {
 		return nil, fmt.Errorf("poster source exceeds 16 MiB")
 	}
+	raw, err := NormalizeSceneSource(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || cfg.Width < 2 || cfg.Height < 3 || int64(cfg.Width)*int64(cfg.Height) > 64000000 {
 		return nil, fmt.Errorf("invalid or oversized poster source")
@@ -58,4 +62,27 @@ func RenderSceneCrop(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("poster renderer returned invalid dimensions")
 	}
 	return result, nil
+}
+
+// NormalizeSceneSource returns artwork the Go decoders and the cropper can read.
+// Stash stores some scene covers as AVIF, which neither understands, so those
+// are converted to PNG with the ffmpeg already shipped in the image. Anything
+// already decodable is returned untouched; unreadable data still fails.
+func NormalizeSceneSource(ctx context.Context, raw []byte) ([]byte, error) {
+	if _, _, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil {
+		return raw, nil
+	}
+	if len(raw) < 12 || string(raw[4:8]) != "ftyp" {
+		return nil, fmt.Errorf("invalid or oversized poster source")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1")
+	cmd.Stdin = bytes.NewReader(raw)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil || out.Len() == 0 {
+		return nil, fmt.Errorf("invalid or oversized poster source")
+	}
+	return out.Bytes(), nil
 }
